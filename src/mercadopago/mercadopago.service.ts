@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InvalidWebhookSignatureError, MercadoPagoConfig, Payment, Preference, WebhookSignatureValidator } from 'mercadopago';
+import { InvalidWebhookSignatureError, MercadoPagoConfig, Payment, Preference, SignatureFailureReason, WebhookSignatureValidator } from 'mercadopago';
 import { CreateMpDto } from './dto/create-mp.dto';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { AUDIT_ACTIONS } from '../audit-log/audit-log.constants';
@@ -103,8 +103,21 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
         xRequestId: input.requestId,
         dataId: input.dataId,
         secret,
-        toleranceSeconds: this.configService.get<number>('MP_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS') ?? 300,
       });
+      const signature = Array.isArray(input.xSignature) ? input.xSignature[0] : input.xSignature;
+      const timestamps = (signature ?? '').split(',')
+        .map(part => /^\s*ts\s*=\s*(.*?)\s*$/i.exec(part))
+        .filter(match => match !== null);
+      const ts = timestamps[0]?.[1] ?? '';
+      if (timestamps.length !== 1 || !/^(?:\d{10}|\d{13})$/.test(ts)) {
+        throw new InvalidWebhookSignatureError(SignatureFailureReason.MalformedSignatureHeader, input.requestId);
+      }
+      // Preserve the signed timestamp; normalize only for the freshness check.
+      const timestampMs = Number(ts) * (ts.length === 10 ? 1000 : 1);
+      const tolerance = this.configService.get<number>('MP_WEBHOOK_SIGNATURE_TOLERANCE_SECONDS') ?? 300;
+      if (Math.abs(Date.now() - timestampMs) / 1000 > tolerance) {
+        throw new InvalidWebhookSignatureError(SignatureFailureReason.TimestampOutOfTolerance, input.requestId, ts);
+      }
       this.metrics.signaturesAccepted += 1;
     } catch (error) {
       this.metrics.signaturesRejected += 1;

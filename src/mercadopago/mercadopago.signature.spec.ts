@@ -42,8 +42,8 @@ describe('MercadopagoService real webhook signature validation', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('accepts a valid HMAC through the real SDK before persisting', async () => {
-    await expect(service.acceptWebhook(webhook())).resolves.toEqual(
+  it.each([now, now / 1000])('accepts a fresh signed timestamp (%i) before persisting', async (timestamp) => {
+    await expect(service.acceptWebhook(webhook(String(timestamp)))).resolves.toEqual(
       expect.objectContaining({ accepted: true, duplicate: false }),
     );
     expect(enqueue).toHaveBeenCalledTimes(1);
@@ -61,8 +61,9 @@ describe('MercadopagoService real webhook signature validation', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it.each([-301_000, 301_000])('rejects a valid HMAC outside the time window (%i ms)', async (offset) => {
-    await expect(service.acceptWebhook(webhook(String(now + offset))))
+  it.each([now - 301_000, now + 301_000, now / 1000 - 301, now / 1000 + 301])(
+    'rejects a valid HMAC outside the time window (%i)', async (timestamp) => {
+    await expect(service.acceptWebhook(webhook(String(timestamp))))
       .rejects.toThrow('Invalid Mercado Pago webhook signature');
     expect(enqueue).not.toHaveBeenCalled();
   });

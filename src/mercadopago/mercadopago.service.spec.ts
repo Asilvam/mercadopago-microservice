@@ -114,7 +114,7 @@ describe('MercadopagoService', () => {
       eventType: 'payment',
       requestId: 'request-123',
       dataId: 'payment-123',
-      xSignature: 'ts=123,v1=hash',
+      xSignature: `ts=${Date.now()},v1=hash`,
       metadata: { source: 'body' },
       payload: { body: { data: { id: 'payment-123' } } },
     };
