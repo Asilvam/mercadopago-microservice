@@ -109,6 +109,17 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.metrics.signaturesRejected += 1;
       const reason = error instanceof InvalidWebhookSignatureError ? error.reason : 'unknown';
+      if (error instanceof InvalidWebhookSignatureError && error.reason === 'TimestampOutOfTolerance') {
+        const ts = String(error.timestamp ?? '');
+
+        if (/^(?:\d{10}|\d{13})$/.test(ts)) {
+          const timestampMs = Number(ts) * (ts.length === 10 ? 1000 : 1);
+          const driftSeconds = Math.round(Math.abs(Date.now() - timestampMs) / 1000);
+
+          this.logger.warn(`[Webhook] Diagnóstico tsDigits=${ts.length} driftSeconds=${driftSeconds}`);
+        }
+      }
+
       this.logger.warn(`[Webhook] Firma inválida requestId=${input.requestId || 'n/a'} reason=${reason}`);
       throw new UnauthorizedException('Invalid Mercado Pago webhook signature');
     }
