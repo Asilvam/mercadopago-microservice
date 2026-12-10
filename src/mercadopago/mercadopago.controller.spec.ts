@@ -113,7 +113,6 @@ describe('MercadopagoController', () => {
   it.each([
     [{ data: { id: 'body-id' }, type: 'payment' }, {}, 'body-id'],
     [{}, { 'data.id': 'query-data-id', type: 'payment' }, 'query-data-id'],
-    [{}, { id: 'query-id', topic: 'payment' }, 'query-id'],
   ])('extrae paymentId desde los formatos soportados', async (body, query, expectedId) => {
     await controller.handleWebhook(query, body, defaultHeaders, '127.0.0.1');
 
@@ -147,6 +146,16 @@ describe('MercadopagoController', () => {
 
   it('acepta pero ignora eventos que no son payment', async () => {
     await expect(controller.handleWebhook({}, { data: { id: '123' }, type: 'merchant_order' }, defaultHeaders, '127.0.0.1')).resolves.toEqual({ accepted: true, ignored: true });
+    expect(service.acceptWebhook).not.toHaveBeenCalled();
+  });
+
+  it('ignora IPN de pago sin enviarlo al validador ni al inbox', async () => {
+    await expect(controller.handleWebhook(
+      { id: '123', topic: 'payment' },
+      { resource: '123', topic: 'payment' },
+      {},
+      '127.0.0.1',
+    )).resolves.toEqual({ accepted: true, ignored: true });
     expect(service.acceptWebhook).not.toHaveBeenCalled();
   });
 });

@@ -56,7 +56,7 @@ export class MercadopagoController {
   }
 
   @Post('webhook') // Mercado Pago usa POST aunque los datos estén en la URL
-  @HttpCode(200) // Responde 200 solo después de persistir la entrada del inbox
+  @HttpCode(200) // Los pagos aceptados se persisten antes de responder.
   async handleWebhook(
     @Query() query: Record<string, unknown>,
     @Body() body: Record<string, unknown>,
@@ -67,16 +67,20 @@ export class MercadopagoController {
     const bodyDataId = bodyData?.id as string | undefined;
     const queryDataId = query['data.id'] as string | undefined;
     const queryId = query.id as string | undefined;
-    const paymentId = bodyDataId || queryDataId || queryId;
 
     const bodyType = body?.type as string | undefined;
     const queryType = query.type as string | undefined;
     const queryTopic = query.topic as string | undefined;
-    const eventType = bodyType || queryType || queryTopic || 'unknown';
+    // IPN is not processed; acknowledge it to stop unnecessary retries.
+    if (queryId && queryTopic && !bodyType && !queryType && !queryDataId && !bodyDataId) {
+      return { accepted: true, ignored: true };
+    }
+    const paymentId = bodyDataId || queryDataId;
+    const eventType = bodyType || queryType || 'unknown';
 
     const bodyKeys = body && typeof body === 'object' ? Object.keys(body) : [];
     const queryKeys = query && typeof query === 'object' ? Object.keys(query) : [];
-    const source = bodyDataId ? 'body' : queryDataId || queryId ? 'query' : 'unknown';
+    const source = bodyDataId ? 'body' : queryDataId ? 'query' : 'unknown';
 
     this.logger.log(
       `[Webhook] Entrada resumen: ${JSON.stringify({
@@ -107,7 +111,7 @@ export class MercadopagoController {
         paymentId,
         eventType,
         requestId: this.headerValue(headers['x-request-id']),
-        dataId: queryDataId || queryId || bodyDataId,
+        dataId: queryDataId || bodyDataId,
         xSignature: headers['x-signature'],
         metadata: {
           ipAddress,
