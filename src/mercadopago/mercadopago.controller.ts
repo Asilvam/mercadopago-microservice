@@ -1,4 +1,4 @@
-import { CreateTournamentPreferenceDto } from './dto/tournament-payment.dto';
+import { CreateTournamentPreferenceDto, ReconcileTournamentDto } from './dto/tournament-payment.dto';
 import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Ip, Logger, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { MercadopagoService } from './mercadopago.service';
 import { CreateMpDto } from './dto/create-mp.dto';
@@ -30,6 +30,12 @@ export class MercadopagoController {
       status: metrics.audit.connected ? 'ok' : 'degraded',
       metrics,
     };
+  }
+
+  @Post('tournament/reconcile')
+  @UseGuards(InternalApiKeyGuard)
+  reconcileTournament(@Body() dto: ReconcileTournamentDto) {
+    return this.mercadopagoService.reconcileTournament(dto.reference);
   }
 
   @Get('tournament/payments/:paymentId')

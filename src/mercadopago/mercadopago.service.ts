@@ -537,6 +537,29 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     return this.verifiedMembershipSnapshot(paymentId, await new Payment(this.client).get({ id: paymentId }));
   }
 
+  async reconcileTournament(reference: string) {
+    if (!/^tournament-[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(reference))
+      throw new BadRequestException('Invalid tournament reference.');
+    const result = await new Payment(this.client).search({ options: { external_reference: reference, sort: 'date_created', criteria: 'desc', limit: 100 } });
+    if (!Array.isArray(result.results) || !Number.isSafeInteger(result.paging?.total) || result.paging.total !== result.results.length)
+      throw new ServiceUnavailableException('Incomplete tournament reconciliation.');
+    const snapshots = [];
+    for (const payment of result.results) {
+      if (!payment?.id || payment.external_reference !== reference)
+        throw new ServiceUnavailableException('Mismatched tournament reconciliation reference.');
+      const snapshot = await this.getTournamentPayment(String(payment.id));
+      if (snapshot.reference !== reference)
+        throw new ServiceUnavailableException('Mismatched verified tournament reference.');
+      snapshots.push(snapshot);
+    }
+    for (const snapshot of snapshots) {
+      const eventKey = createHash('sha256').update(`tournament-reconcile:${JSON.stringify(snapshot)}`).digest('hex');
+      await this.webhookInboxService.enqueue({ eventKey, paymentId: snapshot.paymentId, eventType: 'payment', payload: { metadata: { source: 'tournament-reconciliation' } } });
+    }
+    queueMicrotask(() => void this.drainInbox());
+    return { queued: snapshots.length, status: snapshots.some(p => p.status === 'approved') ? 'approved' : snapshots.some(p => !['rejected', 'cancelled', 'refunded', 'charged_back'].includes(p.status)) ? 'processing' : snapshots.length ? 'rejected' : 'unpaid' };
+  }
+
   async reconcileMembership(reference: string) {
     if (!/^membership-[a-f\d-]{36}$/i.test(reference)) throw new BadRequestException('Invalid monthly reference.');
     const collectorId = await this.membershipAccount();
