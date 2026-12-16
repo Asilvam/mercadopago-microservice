@@ -1,3 +1,4 @@
+import { CreateTournamentPreferenceDto } from './dto/tournament-payment.dto';
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InvalidWebhookSignatureError, MercadoPagoConfig, Payment, Preference, SignatureFailureReason, WebhookSignatureValidator } from 'mercadopago';
@@ -369,6 +370,44 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))))
       throw new ServiceUnavailableException('An HTTPS or local development URL is required.');
     return url.toString();
+  }
+
+  async createTournamentPreference(dto: CreateTournamentPreferenceDto) {
+    if (dto.purpose !== 'TOURNAMENT' ||
+        !/^tournament-[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(dto.reference) ||
+        !Number.isSafeInteger(dto.amount) || dto.amount <= 0 ||
+        !Number.isFinite(Date.parse(dto.expiresAt)) || Date.parse(dto.expiresAt) <= Date.now())
+      throw new BadRequestException('Invalid tournament checkout.');
+    const { collectorId } = await this.membershipConfiguration();
+    const returnUrl = new URL('/tournaments/return', this.checkedUrl(this.configService.get<string>('MP_SUCCESS_URL')));
+    returnUrl.searchParams.set('reference', dto.reference);
+    const client = new MercadoPagoConfig({
+      accessToken: this.configService.get<string>('MP_ACCESS_TOKEN'),
+      options: { timeout: 15000, idempotencyKey: dto.reference },
+    });
+    const result = await new Preference(client).create({
+      body: {
+        items: [{ id: dto.reference, title: 'Campeonato Club de Tenis Quintero', quantity: 1, currency_id: 'CLP', unit_price: dto.amount, category_id: 'services' }],
+        external_reference: dto.reference,
+        metadata: { purpose: 'TOURNAMENT', tournament_reference: dto.reference },
+        back_urls: { success: returnUrl.toString(), failure: returnUrl.toString(), pending: returnUrl.toString() },
+        ...(returnUrl.protocol === 'https:' ? { auto_return: 'approved' as const } : {}),
+        notification_url: this.checkedUrl(this.configService.get<string>('NOTIFICATION_URL')),
+        expires: true,
+        expiration_date_from: new Date().toISOString(),
+        expiration_date_to: dto.expiresAt,
+      },
+    });
+    const preferenceId = result.id ? String(result.id) : undefined;
+    if (!preferenceId || String(result.collector_id) !== collectorId)
+      throw new ServiceUnavailableException('Unexpected tournament preference.');
+    const context = await this.membershipPreference(dto.reference, collectorId, preferenceId);
+    if (!context.liveMode || !result.init_point)
+      throw new ServiceUnavailableException('Tournament checkout requires a verified live preference.');
+    const checkout = new URL(result.init_point);
+    if (checkout.protocol !== 'https:' || checkout.username || checkout.password || !/^(www\.)?mercadopago\.(cl|com|com\.ar|com\.br)$/.test(checkout.hostname))
+      throw new ServiceUnavailableException('Unexpected Mercado Pago checkout URL.');
+    return { preferenceId, initPoint: result.init_point, collectorId, liveMode: context.liveMode };
   }
 
   async createMembershipPreference(dto: CreateMembershipPreferenceDto) {
