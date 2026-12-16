@@ -32,6 +32,12 @@ export class MercadopagoController {
     };
   }
 
+  @Get('tournament/payments/:paymentId')
+  @UseGuards(InternalApiKeyGuard)
+  tournamentPayment(@Param('paymentId') paymentId: string) {
+    return this.mercadopagoService.getTournamentPayment(paymentId);
+  }
+
   @Post('tournament/create-preference')
   @UseGuards(InternalApiKeyGuard)
   createTournament(@Body() dto: CreateTournamentPreferenceDto) {

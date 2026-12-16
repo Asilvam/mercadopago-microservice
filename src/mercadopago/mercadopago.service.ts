@@ -473,6 +473,32 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async verifiedTournamentSnapshot(paymentId: string, payment: any) {
+    const metadata = payment.metadata;
+    if (!/^\d+$/.test(paymentId) || String(payment.id) !== paymentId ||
+        !/^tournament-[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(payment.external_reference || '') ||
+        metadata?.purpose !== 'TOURNAMENT' || metadata?.tournament_reference !== payment.external_reference ||
+        !Number.isSafeInteger(payment.transaction_amount) || payment.transaction_amount <= 0 ||
+        payment.currency_id !== 'CLP' || typeof payment.status !== 'string' || payment.live_mode !== true)
+      throw new ServiceUnavailableException('Invalid tournament payment evidence.');
+    const collectorId = await this.membershipAccount();
+    const preference = await this.membershipPreference(payment.external_reference, collectorId);
+    if (String(payment.collector_id) !== collectorId || !preference.liveMode)
+      throw new ServiceUnavailableException('Tournament payment account or mode mismatch.');
+    return {
+      paymentId, reference: String(payment.external_reference), purpose: 'TOURNAMENT',
+      amount: Number(payment.transaction_amount), currency: 'CLP', status: String(payment.status),
+      collectorId, liveMode: true, preference,
+      approvedAt: payment.date_approved, updatedAt: payment.date_last_updated,
+      refundedAmount: payment.transaction_amount_refunded || 0,
+    };
+  }
+
+  async getTournamentPayment(paymentId: string) {
+    if (!/^\d+$/.test(paymentId)) throw new BadRequestException('Invalid payment ID.');
+    return this.verifiedTournamentSnapshot(paymentId, await new Payment(this.client).get({ id: paymentId }));
+  }
+
   private membershipSnapshot(paymentId: string, payment: any) {
     const metadata = payment.metadata;
     if (
@@ -645,6 +671,23 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     try {
       const paymentSDK = new Payment(this.client);
       const paymentInfo = await paymentSDK.get({ id: paymentId });
+
+      if (paymentInfo.metadata?.purpose === 'TOURNAMENT' || paymentInfo.external_reference?.startsWith('tournament-')) {
+        const snapshot = await this.verifiedTournamentSnapshot(paymentId, paymentInfo);
+        const fingerprint = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+        const effectKey = `tournament:${paymentId}:${fingerprint}`;
+        await this.webhookInboxService.executeEffectOnce(effectKey, String(requestMetadata.eventKey || paymentId), 'TOURNAMENT_PAYMENT', async () => {
+          const backend = this.checkedUrl(this.configService.get<string>('BACKEND_URL'));
+          const response = await fetch(`${backend.replace(/\/$/, '')}/tournaments/internal/mercado-pago`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': this.internalApiKey() },
+            body: JSON.stringify({ paymentId }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) throw new Error(`Tournament callback HTTP ${response.status}`);
+        });
+        return;
+      }
 
       // Monthly references never reach reservation activation or reservation email callbacks.
       if (paymentInfo.metadata?.purpose === 'MEMBERSHIP' || paymentInfo.external_reference?.startsWith('membership-')) {
