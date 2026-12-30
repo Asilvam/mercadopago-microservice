@@ -11,3 +11,7 @@ export class CreateMembershipPreferenceDto {
 export class ReconcileMembershipDto {
   @IsString() @Matches(/^membership-[a-f\d-]{36}$/i) reference: string;
 }
+
+export class ExpireMembershipDto extends ReconcileMembershipDto {
+  @Matches(/^[a-zA-Z0-9_-]{1,150}$/) preferenceId: string;
+}

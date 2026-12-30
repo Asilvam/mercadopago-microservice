@@ -472,6 +472,41 @@ export class MercadopagoService implements OnModuleInit, OnModuleDestroy {
     return this.verifiedMembershipSnapshot(paymentId, await new Payment(this.client).get({ id: paymentId }));
   }
 
+  async expireMembership(reference: string, preferenceId: string) {
+    if (!/^membership-[a-f\d-]{36}$/i.test(reference) || !/^[\w-]{1,150}$/.test(preferenceId || ''))
+      throw new BadRequestException('Invalid monthly preference.');
+    const collectorId = await this.membershipAccount();
+    await this.membershipPreference(reference, collectorId, preferenceId);
+    const preferences = new Preference(this.client);
+    const read = async () => {
+      const row = await preferences.get({ preferenceId });
+      if (row.id !== preferenceId || row.external_reference !== reference ||
+          String(row.collector_id) !== collectorId || row.expires !== true ||
+          !Number.isFinite(Date.parse(row.expiration_date_to)))
+        throw new ServiceUnavailableException('Unverified monthly preference.');
+      return row;
+    };
+    const original = await read();
+    if ((await this.reconcileMembership(reference)).queued !== 0) return { expired: false };
+    if (Date.parse(original.expiration_date_to) > Date.now()) {
+      if (original.items?.length !== 1 || original.items[0].id !== reference)
+        throw new ServiceUnavailableException('Unexpected monthly items.');
+      await preferences.update({
+        id: preferenceId,
+        updatePreferenceRequest: {
+          items: original.items, expires: true,
+          expiration_date_from: original.expiration_date_from,
+          expiration_date_to: new Date().toISOString(),
+        },
+      });
+    }
+    // A successful PUT alone does not prove the link expired or rule out a concurrent payment.
+    const verified = await read();
+    if (Date.parse(verified.expiration_date_to) > Date.now() ||
+        (await this.reconcileMembership(reference)).queued !== 0) return { expired: false };
+    return { expired: true, reference, preferenceId, collectorId, expiresAt: verified.expiration_date_to };
+  }
+
   async reconcileMembership(reference: string) {
     if (!/^membership-[a-f\d-]{36}$/i.test(reference)) throw new BadRequestException('Invalid monthly reference.');
     const collectorId = await this.membershipAccount();

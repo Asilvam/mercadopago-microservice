@@ -3,7 +3,7 @@ import { MercadopagoService } from './mercadopago.service';
 import { CreateMpDto } from './dto/create-mp.dto';
 import { InternalApiKeyGuard } from '../common/guards/internal-api-key.guard';
 import { ReconcileReservationDto } from './dto/reconcile-reservation.dto';
-import { CreateMembershipPreferenceDto, ReconcileMembershipDto } from './dto/membership-payment.dto';
+import { CreateMembershipPreferenceDto, ExpireMembershipDto, ReconcileMembershipDto } from './dto/membership-payment.dto';
 
 @Controller('mercadopago')
 export class MercadopagoController {
@@ -47,6 +47,12 @@ export class MercadopagoController {
   @UseGuards(InternalApiKeyGuard)
   membershipPayment(@Param('paymentId') paymentId: string) {
     return this.mercadopagoService.getMembershipPayment(paymentId);
+  }
+
+  @Post('membership/expire')
+  @UseGuards(InternalApiKeyGuard)
+  expireMembership(@Body() dto: ExpireMembershipDto) {
+    return this.mercadopagoService.expireMembership(dto.reference, dto.preferenceId);
   }
 
   @Post('membership/reconcile')
