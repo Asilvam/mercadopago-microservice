@@ -66,6 +66,47 @@ describe('Membership Mercado Pago purpose isolation', () => {
     global.fetch = fetchMock;
   });
   afterEach(() => jest.useRealTimers());
+  describe('changing the monthly selection', () => {
+    const preferenceId = 'pref-fixture';
+    const row = {
+      id: preferenceId, external_reference: reference, collector_id: 999, expires: true,
+      items: [{ id: reference }], expiration_date_to: '2099-01-01T00:00:00Z',
+    };
+    const empty = { results: [], paging: { total: 0 } };
+    let read: jest.Mock, update: jest.Mock;
+    beforeEach(() => {
+      read = jest.fn().mockResolvedValueOnce(row).mockResolvedValue({ ...row, expiration_date_to: '2020-01-01T00:00:00Z' });
+      update = jest.fn().mockResolvedValue({});
+      jest.requireMock('mercadopago').Preference.mockImplementation(() => ({ search: preferenceSearch, get: read, update }));
+      search.mockResolvedValue(empty);
+    });
+    it('requires readback of expiry and two complete empty searches', async () => {
+      await expect(service.expireMembership(reference, preferenceId)).resolves.toMatchObject({ expired: true, reference, preferenceId });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: preferenceId }));
+      expect(search).toHaveBeenCalledTimes(2);
+    });
+    it('does not expire a preference with a payment', async () => {
+      search.mockResolvedValue({ results: [payment()], paging: { total: 1 } });
+      await expect(service.expireMembership(reference, preferenceId)).resolves.toEqual({ expired: false });
+      expect(update).not.toHaveBeenCalled();
+    });
+    it('blocks a payment appearing during expiry', async () => {
+      search.mockResolvedValueOnce(empty).mockResolvedValue({ results: [payment()], paging: { total: 1 } });
+      await expect(service.expireMembership(reference, preferenceId)).resolves.toEqual({ expired: false });
+      expect(inbox.enqueue).toHaveBeenCalled();
+    });
+    it('does not trust a successful update if the link remains live', async () => {
+      read.mockResolvedValue(row);
+      await expect(service.expireMembership(reference, preferenceId)).resolves.toEqual({ expired: false });
+    });
+    it('refuses unrelated links and incomplete searches', async () => {
+      await expect(service.expireMembership(reference, 'other')).rejects.toThrow();
+      search.mockResolvedValue({ results: [], paging: { total: 1 } });
+      await expect(service.expireMembership(reference, preferenceId)).rejects.toThrow('Incomplete');
+      expect(update).not.toHaveBeenCalled();
+    });
+  });
   it('creates a separate monthly preference with exact amount, metadata, expiration and return reference', async () => {
     const result = await service.createMembershipPreference(dto());
     expect(result.preferenceId).toBe('pref-fixture');
